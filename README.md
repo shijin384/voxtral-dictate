@@ -1,4 +1,4 @@
-# voice-to-text
+# voxtral-dictate
 
 Voice transcript to text everywhere on your Linux, powered by [Voxtral](https://mistral.ai/news/voxtral) (Mistral AI).
 
