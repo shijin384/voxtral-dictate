@@ -33,8 +33,8 @@ Alt+T (2nd press)  ->  recording stops
 1. Clone the repo and run the setup script:
 
    ```bash
-   git clone https://github.com/shijin384/voice-to-text.git
-   cd voice-to-text
+   git clone https://github.com/shijin384/voxtral-dictate.git
+   cd voxtral-dictate
    ./setup.sh            # default shortcut: Alt+T
    ./setup.sh '<Super>d' # or pick another shortcut
    ```
