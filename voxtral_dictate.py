@@ -245,10 +245,11 @@ def press_key_sequence(sequence):
     return result.returncode == 0
 
 
-def get_text_clipboard():
-    """Return the current clipboard contents when it is plain text, else None."""
+def get_text_clipboard(is_primary=False):
+    """Return the buffer contents when it is plain text, else None."""
+    paste = ["wl-paste", "--primary"] if is_primary else ["wl-paste"]
     types = subprocess.run(
-        ["wl-paste", "--list-types"], capture_output=True, text=True
+        [*paste, "--list-types"], capture_output=True, text=True
     )
     if types.returncode != 0:
         return None
@@ -260,16 +261,21 @@ def get_text_clipboard():
     if not has_text_type:
         return None
 
-    previous = subprocess.run(["wl-paste", "--no-newline"], capture_output=True)
+    previous = subprocess.run([*paste, "--no-newline"], capture_output=True)
     if previous.returncode != 0:
         return None
     return previous.stdout
 
 
-def restore_clipboard(contents):
-    # Give the focused app time to read the clipboard before restoring it
+def restore_clipboard(clipboard_contents, primary_contents):
+    # Give the focused app time to read the transcript before restoring
     time.sleep(1.0)
-    subprocess.run(["wl-copy", "--"], input=contents, check=False)
+    if clipboard_contents is not None:
+        subprocess.run(["wl-copy", "--"], input=clipboard_contents, check=False)
+    if primary_contents is not None:
+        subprocess.run(
+            ["wl-copy", "--primary", "--"], input=primary_contents, check=False
+        )
 
 
 def inject_text(text, config):
@@ -333,13 +339,14 @@ def stop_and_transcribe(config):
 
         should_restore = config["RESTORE_CLIPBOARD"].lower() == "true"
         previous_clipboard = get_text_clipboard() if should_restore else None
+        previous_primary = get_text_clipboard(is_primary=True) if should_restore else None
 
         if not inject_text(text, config):
             return
 
         # The pasted text appearing at the cursor is the success feedback
-        if previous_clipboard is not None:
-            restore_clipboard(previous_clipboard)
+        if previous_clipboard is not None or previous_primary is not None:
+            restore_clipboard(previous_clipboard, previous_primary)
     except TranscriptionError as error:
         notify(str(error), urgency="critical")
     finally:
