@@ -1,0 +1,6 @@
+{
+  "uuid": "voxtral-dictate@iles",
+  "name": "Voxtral Dictate Indicator",
+  "description": "Shows an overlay bubble while voxtral-dictate is recording or transcribing",
+  "shell-version": ["45", "46", "47", "48"]
+}

@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# One-time setup for voxtral-dictate on Ubuntu (GNOME + Wayland)
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DICTATE_SCRIPT="$SCRIPT_DIR/voxtral_dictate.py"
+CONFIG_DIR="$HOME/.config/voxtral-dictate"
+CONFIG_FILE="$CONFIG_DIR/config"
+SHORTCUT_BINDING="${1:-<Alt>t}"
+SHOULD_RELOGIN=false
+
+echo "==> Installing packages"
+sudo apt-get update
+sudo apt-get install -y ydotool ydotoold wl-clipboard alsa-utils libnotify-bin curl
+
+echo "==> Granting access to /dev/uinput (required by ydotool)"
+sudo tee /etc/udev/rules.d/99-uinput.rules >/dev/null <<'EOF'
+KERNEL=="uinput", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"
+EOF
+echo uinput | sudo tee /etc/modules-load.d/uinput.conf >/dev/null
+sudo modprobe uinput
+sudo udevadm control --reload-rules
+sudo udevadm trigger --name-match=uinput
+
+if ! id -nG "$USER" | grep -qw input; then
+  sudo usermod -aG input "$USER"
+  SHOULD_RELOGIN=true
+fi
+
+echo "==> Installing the ydotoold user service"
+mkdir -p "$HOME/.config/systemd/user"
+cat > "$HOME/.config/systemd/user/ydotoold.service" <<'EOF'
+[Unit]
+Description=ydotool daemon (uinput virtual keyboard)
+
+# No flags: ydotoold 0.1.x ignores them (socket hardcoded to /tmp/.ydotool_socket)
+# and ydotoold 1.0+ defaults to $XDG_RUNTIME_DIR/.ydotool_socket. Each version's
+# client looks at its own default path, so both pairs align without arguments
+[Service]
+ExecStart=/usr/bin/ydotoold
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+if ! systemctl --user enable --now ydotoold.service; then
+  echo "    (ydotoold will start after you log out and back in)"
+fi
+
+echo "==> Writing the config file"
+mkdir -p "$CONFIG_DIR"
+if [ -f "$CONFIG_FILE" ]; then
+  echo "    $CONFIG_FILE already exists, keeping it"
+else
+  API_KEY=""
+  if [ -t 0 ]; then
+    read -r -p "Enter your Mistral API key (leave empty to fill it in later): " API_KEY || API_KEY=""
+  else
+    echo "    No terminal available, leaving MISTRAL_API_KEY empty in $CONFIG_FILE, fill it in later"
+  fi
+  cat > "$CONFIG_FILE" <<EOF
+MISTRAL_API_KEY=$API_KEY
+MODEL=voxtral-mini-latest
+# Optional: force a language with an ISO code (ex: fr). Empty = auto-detect
+LANGUAGE=
+MAX_DURATION_SECONDS=300
+RESTORE_CLIPBOARD=true
+# Keystroke used to paste, shift+insert works in terminals too. Use ctrl+v if an app misbehaves
+PASTE_COMBO=shift+insert
+EOF
+  chmod 600 "$CONFIG_FILE"
+fi
+
+echo "==> Installing the GNOME Shell recording indicator"
+EXTENSION_UUID="voxtral-dictate@iles"
+EXTENSION_DIR="$HOME/.local/share/gnome-shell/extensions/$EXTENSION_UUID"
+mkdir -p "$EXTENSION_DIR"
+cp "$SCRIPT_DIR/extension/"* "$EXTENSION_DIR/"
+if ! gnome-extensions enable "$EXTENSION_UUID" 2>/dev/null; then
+  echo "    GNOME Shell has not scanned the new extension yet."
+  echo "    After your next login, run: gnome-extensions enable $EXTENSION_UUID"
+  SHOULD_RELOGIN=true
+fi
+
+echo "==> Registering the GNOME shortcut ($SHORTCUT_BINDING)"
+chmod +x "$DICTATE_SCRIPT"
+python3 - "$DICTATE_SCRIPT" "$SHORTCUT_BINDING" <<'EOF'
+import ast
+import subprocess
+import sys
+
+script, binding = sys.argv[1], sys.argv[2]
+base = "org.gnome.settings-daemon.plugins.media-keys"
+path = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/voxtral-dictate/"
+
+current = subprocess.run(
+    ["gsettings", "get", base, "custom-keybindings"],
+    capture_output=True, text=True, check=True,
+).stdout.strip()
+paths = [] if current in ("@as []", "[]") else ast.literal_eval(current)
+if path not in paths:
+    paths.append(path)
+subprocess.run(["gsettings", "set", base, "custom-keybindings", str(paths)], check=True)
+
+key = f"{base}.custom-keybinding:{path}"
+subprocess.run(["gsettings", "set", key, "name", "Voxtral Dictate"], check=True)
+subprocess.run(["gsettings", "set", key, "command", f'python3 "{script}"'], check=True)
+subprocess.run(["gsettings", "set", key, "binding", binding], check=True)
+EOF
+
+echo ""
+echo "Setup complete."
+if [ "$SHOULD_RELOGIN" = true ]; then
+  echo "IMPORTANT: log out and back in so the 'input' group membership takes effect,"
+  echo "otherwise ydotool cannot type into your apps."
+fi
+echo "Then press $SHORTCUT_BINDING to start recording, and again to transcribe."
