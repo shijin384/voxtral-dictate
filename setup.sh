@@ -11,7 +11,7 @@ SHOULD_RELOGIN=false
 
 echo "==> Installing packages"
 sudo apt-get update
-sudo apt-get install -y ydotool ydotoold wl-clipboard alsa-utils libnotify-bin curl
+sudo apt-get install -y ydotool ydotoold wl-clipboard alsa-utils libnotify-bin curl libsecret-tools
 
 echo "==> Granting access to /dev/uinput (required by ydotool)"
 sudo tee /etc/udev/rules.d/99-uinput.rules >/dev/null <<'EOF'
@@ -48,19 +48,33 @@ if ! systemctl --user enable --now ydotoold.service; then
   echo "    (ydotoold will start after you log out and back in)"
 fi
 
+echo "==> Storing the Mistral API key in the GNOME keyring"
+if secret-tool lookup service voxtral-dictate >/dev/null 2>&1; then
+  echo "    A key is already stored in the keyring, keeping it"
+elif [ -t 0 ]; then
+  API_KEY=""
+  read -r -s -p "Enter your Mistral API key (input hidden, empty to skip): " API_KEY || API_KEY=""
+  echo ""
+  if [ -n "$API_KEY" ]; then
+    printf '%s' "$API_KEY" | secret-tool store --label "Voxtral API key" service voxtral-dictate
+  else
+    echo "    Skipped, store it later with:"
+    echo "    secret-tool store --label 'Voxtral API key' service voxtral-dictate"
+  fi
+else
+  echo "    No terminal available, store it later with:"
+  echo "    secret-tool store --label 'Voxtral API key' service voxtral-dictate"
+fi
+
 echo "==> Writing the config file"
 mkdir -p "$CONFIG_DIR"
 if [ -f "$CONFIG_FILE" ]; then
   echo "    $CONFIG_FILE already exists, keeping it"
 else
-  API_KEY=""
-  if [ -t 0 ]; then
-    read -r -p "Enter your Mistral API key (leave empty to fill it in later): " API_KEY || API_KEY=""
-  else
-    echo "    No terminal available, leaving MISTRAL_API_KEY empty in $CONFIG_FILE, fill it in later"
-  fi
   cat > "$CONFIG_FILE" <<EOF
-MISTRAL_API_KEY=$API_KEY
+# The API key normally lives in the GNOME keyring (see the README).
+# Setting MISTRAL_API_KEY here works too, as a plaintext fallback
+MISTRAL_API_KEY=
 MODEL=voxtral-mini-latest
 # Optional: force a language with an ISO code (ex: fr). Empty = auto-detect
 LANGUAGE=

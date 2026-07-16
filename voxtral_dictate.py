@@ -83,6 +83,18 @@ def load_config():
     return config
 
 
+def get_api_key(config):
+    """Prefer the GNOME keyring, fall back to the config file."""
+    lookup = subprocess.run(
+        ["secret-tool", "lookup", "service", APP_NAME],
+        capture_output=True,
+        text=True,
+    )
+    if lookup.returncode == 0 and lookup.stdout.strip():
+        return lookup.stdout.strip()
+    return config["MISTRAL_API_KEY"]
+
+
 def start_recording(config):
     # Leftover wavs can remain after a crash. Only sweep genuinely stale files:
     # crash leftovers are minutes or hours old, while a wav from an in-flight
@@ -358,6 +370,7 @@ def stop_and_transcribe(config):
 def main():
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     config = load_config()
+    config["MISTRAL_API_KEY"] = get_api_key(config)
 
     if PID_FILE.exists():
         stop_and_transcribe(config)
@@ -365,7 +378,8 @@ def main():
 
     if not config["MISTRAL_API_KEY"]:
         notify(
-            f"Missing API key, set MISTRAL_API_KEY in {CONFIG_FILE}",
+            "Missing API key, store it with: secret-tool store "
+            f"--label 'Voxtral API key' service {APP_NAME}",
             urgency="critical",
         )
         sys.exit(1)

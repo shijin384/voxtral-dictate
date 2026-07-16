@@ -62,9 +62,17 @@ If something goes wrong (no key, network error, mic busy...), a desktop notifica
 
 `~/.config/voxtral-dictate/config`:
 
+The API key lives in the **GNOME keyring** (encrypted at rest, unlocked with your session), never in a plaintext file. To change it:
+
+```bash
+secret-tool store --label "Voxtral API key" service voxtral-dictate
+```
+
+You can also view or delete it in the "Passwords and Keys" (Seahorse) app, in the login keyring, labeled "Voxtral API key".
+
 | Key | Default | Description |
 |-----|---------|-------------|
-| `MISTRAL_API_KEY` | | Your API key from console.mistral.ai |
+| `MISTRAL_API_KEY` | | Plaintext fallback, only used when no key is in the keyring |
 | `MODEL` | `voxtral-mini-latest` | `voxtral-small-latest` for higher accuracy |
 | `LANGUAGE` | auto-detect | Force a language with an ISO code (ex: `fr`) |
 | `MAX_DURATION_SECONDS` | `300` | Recording safety cap |
