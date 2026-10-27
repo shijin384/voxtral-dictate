@@ -24,7 +24,7 @@ Alt+T (2nd press)  ->  recording stops
 
 ## Requirements
 
-- Ubuntu with GNOME on Wayland (tested on Ubuntu 24.04 / GNOME 46)
+- Ubuntu with GNOME on Wayland (tested on Ubuntu 24.04 and 26.04)
 - A [Mistral API key](https://console.mistral.ai/) (the transcription runs on their Voxtral models)
 - A microphone
 
@@ -39,7 +39,7 @@ Alt+T (2nd press)  ->  recording stops
    ./setup.sh '<Super>d' # or pick another shortcut
    ```
 
-   The script installs the required packages (`ydotool`, `ydotoold`, `wl-clipboard`, `alsa-utils`, `libnotify-bin`, `curl`), sets up `/dev/uinput` permissions and the `ydotoold` user service, prompts for your Mistral API key (stored in `~/.config/voxtral-dictate/config`), installs the GNOME Shell indicator extension, and registers the GNOME shortcut. Both ydotool CLIs are supported: the 0.1.x one packaged by Ubuntu (key names) and 1.0+ (raw key codes).
+   The script installs the required packages (`ydotool`, plus `ydotoold` on releases that still package it separately, `wl-clipboard`, `alsa-utils`, `libnotify-bin`, `curl`), sets up `/dev/uinput` permissions and the ydotool daemon user service (the packaged `ydotool.service` when it exists, as on Ubuntu 26.04), prompts for your Mistral API key (stored in `~/.config/voxtral-dictate/config`), installs the GNOME Shell indicator extension, and registers the GNOME shortcut. Both ydotool CLIs are supported and detected at runtime: 0.1.x (Ubuntu 24.04, key names) and 1.0+ (Ubuntu 26.04, raw key codes).
 
 2. **Log out and back in** once. This is needed for two things: the `input` group membership (without it ydotool cannot paste) and GNOME Shell discovering the new extension.
 
@@ -82,6 +82,6 @@ You can also view or delete it in the "Passwords and Keys" (Seahorse) app, in th
 ## Notes and limitations
 
 - **Terminals**: the default `shift+insert` combo pastes the clipboard in most terminals too (gnome-terminal and other VTE-based ones), as well as in GTK, Qt, Chromium and Firefox apps. A few apps may prefer `ctrl+v`: change `PASTE_COMBO` in the config if needed. Note that xterm-style apps may paste the primary selection instead. In any case, the transcript stays in your clipboard as a fallback: paste it manually.
-- **Check ydotoold** if nothing gets pasted: `systemctl --user status ydotoold`
+- **Check ydotoold** if nothing gets pasted: `systemctl --user status ydotool` (Ubuntu 26.04) or `systemctl --user status ydotoold` (Ubuntu 24.04)
 - Desktop notifications are only used for errors (they bypass Do Not Disturb). Normal state feedback is the overlay bubble.
 - The overlay requires the extension to be enabled: `gnome-extensions enable voxtral-dictate@iles` (a logout is needed once after installing it, GNOME Shell only scans for new extensions at startup).

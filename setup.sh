@@ -11,7 +11,11 @@ SHOULD_RELOGIN=false
 
 echo "==> Installing packages"
 sudo apt-get update
-sudo apt-get install -y ydotool ydotoold wl-clipboard alsa-utils libnotify-bin curl libsecret-tools
+sudo apt-get install -y ydotool wl-clipboard alsa-utils libnotify-bin curl libsecret-tools
+# Older Ubuntu releases ship the daemon in a separate package, newer ones bundle it in ydotool
+if apt-cache show ydotoold >/dev/null 2>&1; then
+  sudo apt-get install -y ydotoold
+fi
 
 echo "==> Granting access to /dev/uinput (required by ydotool)"
 sudo tee /etc/udev/rules.d/99-uinput.rules >/dev/null <<'EOF'
@@ -28,8 +32,21 @@ if ! id -nG "$USER" | grep -qw input; then
 fi
 
 echo "==> Installing the ydotoold user service"
-mkdir -p "$HOME/.config/systemd/user"
-cat > "$HOME/.config/systemd/user/ydotoold.service" <<'EOF'
+PACKAGED_UNIT="/usr/lib/systemd/user/ydotool.service"
+if [ -f "$PACKAGED_UNIT" ]; then
+  # ydotool 1.0+ packages ship their own user unit. Running ours too would
+  # start a second daemon that fails on the already taken socket
+  if [ -f "$HOME/.config/systemd/user/ydotoold.service" ]; then
+    systemctl --user disable --now ydotoold.service || true
+    rm -f "$HOME/.config/systemd/user/ydotoold.service"
+  fi
+  systemctl --user daemon-reload
+  if ! systemctl --user enable --now ydotool.service; then
+    echo "    (ydotoold will start after you log out and back in)"
+  fi
+else
+  mkdir -p "$HOME/.config/systemd/user"
+  cat > "$HOME/.config/systemd/user/ydotoold.service" <<'UNIT'
 [Unit]
 Description=ydotool daemon (uinput virtual keyboard)
 
@@ -42,10 +59,11 @@ Restart=on-failure
 
 [Install]
 WantedBy=default.target
-EOF
-systemctl --user daemon-reload
-if ! systemctl --user enable --now ydotoold.service; then
-  echo "    (ydotoold will start after you log out and back in)"
+UNIT
+  systemctl --user daemon-reload
+  if ! systemctl --user enable --now ydotoold.service; then
+    echo "    (ydotoold will start after you log out and back in)"
+  fi
 fi
 
 echo "==> Storing the Mistral API key in the GNOME keyring"

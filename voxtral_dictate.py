@@ -221,9 +221,15 @@ def transcribe(config, wav_path):
 
 
 def has_legacy_ydotool():
-    """ydotool 0.1.x has no --version command, 1.0+ prints its version."""
-    result = subprocess.run(["ydotool", "--version"], capture_output=True, text=True)
-    return "Unknown" in (result.stdout + result.stderr)
+    """ydotool 1.0+ documents the raw <keycode>:<pressed> syntax, 0.1.x does not.
+
+    Some 1.0 builds (ex: Ubuntu 26.04) reject --version, so it cannot be used
+    to tell both versions apart.
+    """
+    result = subprocess.run(
+        ["ydotool", "key", "--help"], capture_output=True, text=True
+    )
+    return "<keycode>:<pressed>" not in (result.stdout + result.stderr)
 
 
 def build_key_sequence(combo):
