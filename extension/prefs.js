@@ -36,6 +36,9 @@ const BUBBLE_KEYS = [
     'horizontal-position',
 ];
 
+// Local engine taking over when the API is rate limited or unreachable
+const FALLBACK_ENGINE = 'parakeet';
+
 // Same ids as voxtral_dictate.py, every engine but the API runs locally
 const ENGINES = [
     {id: 'api', label: 'Mistral API (Voxtral)'},
@@ -87,6 +90,22 @@ function createTranscriptionGroup(settings) {
         choices: ENGINES,
     }));
 
+    const fallbackRow = new Adw.SwitchRow({
+        title: 'Use Parakeet when the API is unavailable',
+        subtitle: 'Rate limit reached or no internet: the dictation is transcribed '
+            + 'locally instead of failing. Needs setup-local-model.sh',
+    });
+    settings.bind('local-fallback', fallbackRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+    group.add(fallbackRow);
+
+    const fallbackKeepLoadedRow = new Adw.SwitchRow({
+        title: 'Keep Parakeet in memory for the fallback',
+        subtitle: 'Instant fallback, but uses about 1.1 GB of RAM even while the API works. '
+            + 'Otherwise the model loads when needed (about 3 s)',
+    });
+    settings.bind('fallback-keep-loaded', fallbackKeepLoadedRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+    group.add(fallbackKeepLoadedRow);
+
     const keepLoadedRow = new Adw.SwitchRow({
         title: 'Keep the model in memory',
         subtitle: 'Near instant transcriptions, uses about 1.1 GB of RAM. '
@@ -98,18 +117,28 @@ function createTranscriptionGroup(settings) {
     const syncLocalOptions = () => {
         const engine = settings.get_string('transcription-engine');
         const isLocal = LOCAL_ENGINE_IDS.includes(engine);
-        keepLoadedRow.sensitive = isLocal;
+        const hasFallback = !isLocal && settings.get_boolean('local-fallback');
+        // Each row only shows in the mode it applies to
+        keepLoadedRow.visible = isLocal;
+        fallbackRow.visible = !isLocal;
+        fallbackKeepLoadedRow.visible = !isLocal;
+        fallbackKeepLoadedRow.sensitive = hasFallback;
+
         // Free the memory right away instead of at the next dictation
-        const shouldKeepLoaded = isLocal && settings.get_boolean('local-keep-loaded');
+        const shouldKeepLoaded = isLocal
+            ? settings.get_boolean('local-keep-loaded')
+            : hasFallback && settings.get_boolean('fallback-keep-loaded');
+        const keptEngine = isLocal ? engine : FALLBACK_ENGINE;
         for (const id of LOCAL_ENGINE_IDS) {
-            if (!shouldKeepLoaded || id !== engine) {
+            if (!shouldKeepLoaded || id !== keptEngine) {
                 stopLocalServer(id);
             }
         }
     };
     syncLocalOptions();
-    settings.connect('changed::transcription-engine', syncLocalOptions);
-    settings.connect('changed::local-keep-loaded', syncLocalOptions);
+    for (const key of ['transcription-engine', 'local-keep-loaded', 'local-fallback', 'fallback-keep-loaded']) {
+        settings.connect(`changed::${key}`, syncLocalOptions);
+    }
     return group;
 }
 

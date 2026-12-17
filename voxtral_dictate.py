@@ -45,6 +45,9 @@ LOCAL_ENGINES = {
     "parakeet": LOCAL_MODELS_DIR / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
 }
 LOCAL_TRANSCRIBER = Path(__file__).resolve().parent / "local_transcriber.py"
+# Local engine used when the API is rate limited or unreachable, if enabled
+# in the settings
+FALLBACK_ENGINE = "parakeet"
 # Stays under LOCK_STALE_SECONDS so a slow run never loses its lock
 LOCAL_TIMEOUT_SECONDS = 170
 # Servers keeping a local model in memory, when enabled in the settings
@@ -86,6 +89,17 @@ KEY_CODES = {
 
 class TranscriptionError(Exception):
     pass
+
+
+class ApiUnavailableError(TranscriptionError):
+    """The Mistral API could not transcribe: rate limited or unreachable.
+
+    The local fallback engine can take over, fallback_notice tells the user why.
+    """
+
+    def __init__(self, message, fallback_notice):
+        super().__init__(message)
+        self.fallback_notice = fallback_notice
 
 def notify(message, urgency="normal"):
     # notify-send interprets the body as markup, escape it (ampersand first)
@@ -370,7 +384,7 @@ def transcribe_locally(config, wav_path):
     engine = config["ENGINE"]
     if not LOCAL_PYTHON.exists() or not LOCAL_ENGINES[engine].exists():
         raise TranscriptionError(
-            f"Local model {engine} not installed, run: setup-local-model.sh {engine}"
+            f"Local model {engine} not installed, run setup-local-model.sh from the repo"
         )
 
     if config["KEEP_LOCAL_LOADED"]:
@@ -401,7 +415,17 @@ def transcribe_locally(config, wav_path):
 def transcribe_with_engine(config, wav_path):
     if config["ENGINE"] in LOCAL_ENGINES:
         return transcribe_locally(config, wav_path)
-    return transcribe(config, wav_path)
+
+    try:
+        return transcribe(config, wav_path)
+    except ApiUnavailableError as error:
+        if not config["SHOULD_FALLBACK"]:
+            raise
+        # Tells why this transcript may read a bit differently
+        notify(f"{error.fallback_notice}, transcribing locally with Parakeet")
+
+    # KEEP_LOCAL_LOADED already follows the fallback memory setting
+    return transcribe_locally(dict(config, ENGINE=FALLBACK_ENGINE), wav_path)
 
 
 def api_error_message(body, status):
@@ -422,6 +446,8 @@ def transcribe(config, wav_path):
         f'form = "model={config["MODEL"]}"',
         "silent",
         "show-error",
+        # Fails fast when offline, so the local fallback does not wait long
+        "connect-timeout = 5",
         "max-time = 120",
         'write-out = "\\n%{http_code}"',
     ]
@@ -435,9 +461,17 @@ def transcribe(config, wav_path):
         text=True,
     )
     if result.returncode != 0:
-        raise TranscriptionError(f"Network error: {result.stderr.strip()[:200]}")
+        raise ApiUnavailableError(
+            f"Network error: {result.stderr.strip()[:200]}",
+            fallback_notice="Mistral API unreachable",
+        )
 
     body, _, status = result.stdout.rpartition("\n")
+    if status == "429":
+        raise ApiUnavailableError(
+            api_error_message(body, status),
+            fallback_notice="Mistral API rate limit reached",
+        )
     if status != "200":
         raise TranscriptionError(api_error_message(body, status))
 
@@ -606,13 +640,21 @@ def main():
     config = load_config()
     config["ENGINE"] = read_engine()
     is_local = config["ENGINE"] in LOCAL_ENGINES
-    config["KEEP_LOCAL_LOADED"] = is_local and read_setting("local-keep-loaded") == "true"
+    config["SHOULD_FALLBACK"] = not is_local and read_setting("local-fallback") == "true"
+    # The local engine and the fallback each have their own memory setting
+    if is_local:
+        config["KEEP_LOCAL_LOADED"] = read_setting("local-keep-loaded") == "true"
+    else:
+        config["KEEP_LOCAL_LOADED"] = (
+            config["SHOULD_FALLBACK"] and read_setting("fallback-keep-loaded") == "true"
+        )
     config["MISTRAL_API_KEY"] = "" if is_local else get_api_key(config)
 
     if config["KEEP_LOCAL_LOADED"]:
-        stop_local_servers(kept_engine=config["ENGINE"])
+        local_engine = config["ENGINE"] if is_local else FALLBACK_ENGINE
+        stop_local_servers(kept_engine=local_engine)
         # Started on the first press, the model loads while you speak
-        start_local_server(config["ENGINE"])
+        start_local_server(local_engine)
     else:
         stop_local_servers()
 

@@ -81,6 +81,7 @@ gnome-extensions prefs voxtral-dictate@iles
 Or open the "Extensions" app and click the settings button of Voxtral Dictate Indicator. From there you can:
 
 - Choose the transcription engine: the Mistral API or the local model, and whether the local model stays in memory
+- With the API engine, switch to the local model automatically when the Mistral API is unavailable (rate limit reached or no internet). A notification tells you when it happens. The local model can stay in memory for an instant fallback, at the cost of about 1.1 GB of RAM
 - Replace the Mistral API key. It is written to the GNOME keyring and never displayed
 - Change the bubble text color, background color and position. Turn on "Preview" to see the bubble while you tweak it, changes apply right away
 

@@ -10,6 +10,16 @@
       <summary>Transcription engine</summary>
       <description>api: Voxtral through the Mistral API. parakeet: runs on this computer, see setup-local-model.sh</description>
     </key>
+    <key name="local-fallback" type="b">
+      <default>false</default>
+      <summary>Use Parakeet when the Mistral API is rate limited or unreachable</summary>
+      <description>Only with the api engine. Needs the local model, see setup-local-model.sh</description>
+    </key>
+    <key name="fallback-keep-loaded" type="b">
+      <default>false</default>
+      <summary>Keep Parakeet in memory for the fallback</summary>
+      <description>Near instant fallback transcriptions for about 1.1 GB of RAM, used even while the API works</description>
+    </key>
     <key name="local-keep-loaded" type="b">
       <default>false</default>
       <summary>Keep the local model in memory</summary>
