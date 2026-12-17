@@ -46,6 +46,13 @@ export default class VoxtralDictateExtension extends Extension {
         this._label = null;
         this._idleId = 0;
 
+        // Monitors appear after enable at shell startup, and can change later
+        this._monitorsChangedId = Main.layoutManager.connect('monitors-changed', () => {
+            if (this._bubble !== null) {
+                this._positionBubble();
+            }
+        });
+
         // Settings changes restyle and move a visible bubble right away
         this._settings = this.getSettings(SETTINGS_SCHEMA);
         this._settingsId = this._settings.connect('changed', () => this._sync());
@@ -73,6 +80,7 @@ export default class VoxtralDictateExtension extends Extension {
             this._settings.disconnect(this._settingsId);
             this._settings = null;
         }
+        Main.layoutManager.disconnect(this._monitorsChangedId);
         this._hideBubble();
     }
 
@@ -107,7 +115,9 @@ export default class VoxtralDictateExtension extends Extension {
             this._bubble.add_child(this._dot);
             this._bubble.add_child(this._label);
             // Not part of the input region: clicks pass through the bubble
-            Main.layoutManager.addTopChrome(this._bubble, {affectsInputRegion: false});
+            // Clicks pass through: the bubble is not reactive. No
+            // affectsInputRegion param, GNOME 50 rejects it as unknown
+            Main.layoutManager.addTopChrome(this._bubble);
         }
 
         this._label.text = text;
@@ -133,6 +143,10 @@ export default class VoxtralDictateExtension extends Extension {
                 return GLib.SOURCE_REMOVE;
             }
             const monitor = Main.layoutManager.primaryMonitor;
+            // No monitor yet at shell startup, monitors-changed places the bubble
+            if (monitor === null) {
+                return GLib.SOURCE_REMOVE;
+            }
             // The offsets are computed on the space left once the bubble is
             // placed, so it never goes past the monitor edges
             const x = monitor.x + computeOffset({
