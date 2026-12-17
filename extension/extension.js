@@ -122,13 +122,14 @@ export default class VoxtralDictateExtension extends Extension {
             this._monitor = null;
         }
         this._stateDir = null;
-        this._themeContext.disconnect(this._themeId);
-        this._themeContext = null;
         this._customStyleMonitor.disconnect(this._customStyleMonitorId);
         this._customStyleMonitor.cancel();
         this._customStyleMonitor = null;
+        // Before the theme context goes: unloading the stylesheet needs it
         this._unloadCustomStyle();
         this._customStyle = null;
+        this._themeContext.disconnect(this._themeId);
+        this._themeContext = null;
         if (this._settings !== null) {
             this._settings.disconnect(this._settingsId);
             this._settings.disconnect(this._customStyleSettingId);

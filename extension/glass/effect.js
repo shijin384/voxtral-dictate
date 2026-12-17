@@ -70,7 +70,7 @@ const GLASS_PARAMS = {
     debug_view: 0,
     // Dark glass, so the white bubble text stays readable on any backdrop
     scrim_light: 0,
-    scrim_strength: 0.6,
+    scrim_strength: 0.35,
     aurora_level: 0,
     aurora_time: 0,
 };

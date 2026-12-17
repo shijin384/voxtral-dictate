@@ -1,5 +1,5 @@
-// Vendored from Calcite, changes for a small bubble: EDGE_LENS_BAND 22 to 9
-// (flat center, lensing on a thin edge), a frost ring in sampleBackdrop and
+// Vendored from Calcite, changes for a small bubble: EDGE_LENS_BAND 22 to 15
+// (flat center, lensing on a thin edge), a frost blur in sampleBackdrop and
 // a voice aurora, colored glows reacting to the voice (MIT, see LICENSE in this folder):
 // https://github.com/lilyrosary-eng/calcite, calcite@rosary/shaders/glass.frag
 //
@@ -113,7 +113,7 @@ vec2 toBackdrop(vec2 p) {
 
 #define EDGE_LENS_FALLOFF 2.4
 #define EDGE_LENS_REACH 96.0
-#define EDGE_LENS_BAND 9.0
+#define EDGE_LENS_BAND 15.0
 #define HIGHLIGHT_CHROMA_GAIN 1.25
 
 // Signed distance to a circular-cornered rounded rectangle.
@@ -267,17 +267,23 @@ vec3 sampleBackdrop(vec2 uvc, vec2 ext, vec2 texel, vec2 resolution) {
         texture2D(cogl_sampler0, uvc + o3).rgb +
         texture2D(cogl_sampler0, uvc + o4).rgb;
 
-    // Frost (voxtral-dictate addition): a ring of taps in every direction,
-    // the lens only blurs along its displacement so the flat center stays sharp
+    // Frost (voxtral-dictate addition): a Gaussian blur in every direction,
+    // the lens only blurs along its displacement so the flat center stays
+    // sharp. The taps follow a golden angle spiral: an even ring of taps
+    // would show as ghost copies of text behind the bubble
     if (blur_radius > 0.5) {
         vec2 r = vec2(blur_radius) / resolution * ss;
         vec3 frost = vec3(0.0);
-        for (int i = 0; i < 12; i++) {
-            float a = float(i) * 0.5235988;
-            float k = (mod(float(i), 2.0) < 0.5) ? 1.0 : 0.5;
-            frost += texture2D(cogl_sampler0, uvc + vec2(cos(a), sin(a)) * r * k).rgb;
+        float frostWeight = 0.0;
+        for (int i = 0; i < 32; i++) {
+            float fi = float(i) + 0.5;
+            float rho = sqrt(fi / 32.0);
+            float a = fi * 2.3999632;
+            float w = exp(-2.0 * rho * rho);
+            frost += texture2D(cogl_sampler0, uvc + vec2(cos(a), sin(a)) * r * rho).rgb * w;
+            frostWeight += w;
         }
-        sum = sum * 0.25 * 0.25 + frost / 12.0 * 0.75;
+        sum = sum * 0.25 * 0.1 + frost / frostWeight * 0.9;
         if (dot(ext, ext) <= 0.0)
             return sum;
         return mix(sum, (sum + texture2D(cogl_sampler0, uvc + ext * ss * 0.5).rgb
