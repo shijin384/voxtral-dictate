@@ -28,7 +28,14 @@ function localSocketPath(engine) {
     ]);
 }
 
+// Optional user stylesheet, see extension.js
+const CUSTOM_STYLE_PATH = GLib.build_filenamev([
+    GLib.get_user_config_dir(), 'voxtral-dictate', 'bubble.css',
+]);
+
 const BUBBLE_KEYS = [
+    'liquid-glass',
+    'custom-style',
     'text-color',
     'background-color',
     'background-opacity',
@@ -233,9 +240,44 @@ function createBubbleGroup(settings) {
     settings.bind('show-preview', previewRow, 'active', Gio.SettingsBindFlags.DEFAULT);
     group.add(previewRow);
 
-    group.add(createColorRow({settings, key: 'text-color', title: 'Text color'}));
-    group.add(createColorRow({settings, key: 'background-color', title: 'Background color'}));
-    group.add(createOpacityRow(settings));
+    const glassRow = new Adw.SwitchRow({
+        title: 'Liquid glass (experimental)',
+        subtitle: 'Refracts what is behind the bubble. Replaces the style options below',
+    });
+    settings.bind('liquid-glass', glassRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+    group.add(glassRow);
+
+    const hasCustomStyleFile = Gio.File.new_for_path(CUSTOM_STYLE_PATH).query_exists(null);
+    const customStyleRow = new Adw.SwitchRow({
+        title: 'Custom style',
+        subtitle: hasCustomStyleFile
+            ? `Uses ${CUSTOM_STYLE_PATH} instead of the colors below`
+            : `Create ${CUSTOM_STYLE_PATH} to use it`,
+    });
+    settings.bind('custom-style', customStyleRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+    group.add(customStyleRow);
+
+    const colorRows = [
+        createColorRow({settings, key: 'text-color', title: 'Text color'}),
+        createColorRow({settings, key: 'background-color', title: 'Background color'}),
+        createOpacityRow(settings),
+    ];
+    for (const row of colorRows) {
+        group.add(row);
+    }
+
+    const syncCustomStyle = () => {
+        const isGlass = settings.get_boolean('liquid-glass');
+        const isCustom = settings.get_boolean('custom-style');
+        // Stays usable while on, so a removed file can still be turned off
+        customStyleRow.sensitive = !isGlass && (hasCustomStyleFile || isCustom);
+        for (const row of colorRows) {
+            row.sensitive = !isGlass && !isCustom;
+        }
+    };
+    syncCustomStyle();
+    settings.connect('changed::custom-style', syncCustomStyle);
+    settings.connect('changed::liquid-glass', syncCustomStyle);
     group.add(createChoiceRow({
         settings,
         key: 'vertical-position',

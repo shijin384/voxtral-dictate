@@ -41,6 +41,16 @@
       <summary>Bubble background opacity, in percent</summary>
       <description>0 is fully transparent, 100 is fully opaque. The text stays opaque</description>
     </key>
+    <key name="liquid-glass" type="b">
+      <default>false</default>
+      <summary>Liquid glass bubble (experimental)</summary>
+      <description>Refracts what is behind the bubble like Apple's Liquid Glass. Replaces the colors and the custom style</description>
+    </key>
+    <key name="custom-style" type="b">
+      <default>false</default>
+      <summary>Style the bubble with ~/.config/voxtral-dictate/bubble.css</summary>
+      <description>The stylesheet styles the .voxtral-bubble-custom class and replaces the colors and opacity settings</description>
+    </key>
     <key name="vertical-position" type="s">
       <choices>
         <choice value="top"/>
