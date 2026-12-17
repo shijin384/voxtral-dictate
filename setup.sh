@@ -100,6 +100,9 @@ MAX_DURATION_SECONDS=300
 RESTORE_CLIPBOARD=true
 # Keystroke used to paste, shift+insert works in terminals too. Use ctrl+v if an app misbehaves
 PASTE_COMBO=shift+insert
+# Recordings with no audio louder than this level are not sent to the API.
+# Raise it if background noise gets sent, lower it if quiet speech is skipped. 0 disables
+SPEECH_THRESHOLD=300
 EOF
   chmod 600 "$CONFIG_FILE"
 fi

@@ -56,6 +56,8 @@ Alt+T (2nd press)  ->  recording stops
 3. Press `Alt+T` again: the bubble turns yellow while Voxtral transcribes, then your words are pasted at the cursor
 4. If you had text selected, it is replaced by the transcript
 
+Recordings shorter than half a second (accidental presses) or without speech are not sent to the API, so they cost nothing.
+
 If something goes wrong (no key, network error, mic busy...), a desktop notification explains it. The transcript always ends up in your clipboard, so worst case you can paste it manually.
 
 ## Configuration
@@ -78,6 +80,7 @@ You can also view or delete it in the "Passwords and Keys" (Seahorse) app, in th
 | `MAX_DURATION_SECONDS` | `300` | Recording safety cap |
 | `RESTORE_CLIPBOARD` | `true` | Restore the previous clipboard after pasting |
 | `PASTE_COMBO` | `shift+insert` | Paste keystroke, works in most terminals too. Use `ctrl+v` if an app misbehaves |
+| `SPEECH_THRESHOLD` | `300` | Recordings with no audio louder than this level are not sent to the API. Raise it if background noise gets sent, lower it if quiet speech is skipped. `0` disables the check |
 
 ## Notes and limitations
 

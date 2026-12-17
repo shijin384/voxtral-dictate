@@ -8,11 +8,13 @@ the transcript at the cursor. If text is selected, the paste replaces it.
 """
 
 import json
+import math
 import os
 import signal
 import subprocess
 import sys
 import time
+from array import array
 from pathlib import Path
 
 APP_NAME = "voxtral-dictate"
@@ -24,8 +26,15 @@ PID_FILE = RUNTIME_DIR / "recorder.pid"
 LOCK_FILE = RUNTIME_DIR / "transcribe.lock"
 YDOTOOL_SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / ".ydotool_socket"
 
-# 44 bytes of WAV header + 0.1s of 16kHz mono s16le audio
-MIN_WAV_BYTES = 44 + 3200
+WAV_HEADER_BYTES = 44
+# 16 kHz mono s16le audio
+BYTES_PER_SECOND = 16000 * 2
+# Shorter recordings are accidental presses, they are not sent to the API
+MIN_RECORDING_SECONDS = 0.5
+# Speech detection works on 30 ms frames. A recording is sent only when it
+# holds at least this much audio louder than SPEECH_THRESHOLD
+SPEECH_FRAME_BYTES = int(BYTES_PER_SECOND * 0.03)
+MIN_SPEECH_SECONDS = 0.3
 LOCK_STALE_SECONDS = 180
 WAV_STALE_SECONDS = 600
 
@@ -36,6 +45,7 @@ DEFAULT_CONFIG = {
     "MAX_DURATION_SECONDS": "300",
     "RESTORE_CLIPBOARD": "true",
     "PASTE_COMBO": "shift+insert",
+    "SPEECH_THRESHOLD": "300",
 }
 
 # Linux input event codes for the keys allowed in PASTE_COMBO
@@ -175,6 +185,54 @@ def stop_recorder():
             break
         time.sleep(0.05)
     return wav_path
+
+
+def frame_level(frame):
+    """Root mean square level of a frame of s16le samples."""
+    samples = array("h", frame)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return math.sqrt(sum(sample * sample for sample in samples) / len(samples))
+
+
+def has_speech(audio, threshold):
+    """Tell whether the audio holds enough loud frames to be worth sending.
+
+    The scan stops as soon as enough speech is found, so it stays fast for
+    normal dictations and only reads silent recordings to the end.
+    """
+    min_speech_frames = math.ceil(
+        MIN_SPEECH_SECONDS * BYTES_PER_SECOND / SPEECH_FRAME_BYTES
+    )
+    speech_frames = 0
+    # Drop a trailing half sample if the recorder was cut mid-write
+    usable_bytes = len(audio) - len(audio) % 2
+    for start in range(0, usable_bytes - SPEECH_FRAME_BYTES + 1, SPEECH_FRAME_BYTES):
+        frame = audio[start:start + SPEECH_FRAME_BYTES]
+        if frame_level(frame) < threshold:
+            continue
+        speech_frames += 1
+        if speech_frames >= min_speech_frames:
+            return True
+    return False
+
+
+def skip_reason(wav_path, config):
+    """Return why the recording should not be sent to the API, or None."""
+    if wav_path is None or not wav_path.exists():
+        return "Nothing recorded"
+
+    audio = wav_path.read_bytes()[WAV_HEADER_BYTES:]
+    if len(audio) < MIN_RECORDING_SECONDS * BYTES_PER_SECOND:
+        return "Recording too short, nothing sent"
+
+    raw_threshold = config["SPEECH_THRESHOLD"]
+    # An invalid value falls back to the default rather than losing the dictation
+    threshold = int(raw_threshold if raw_threshold.isdigit() else DEFAULT_CONFIG["SPEECH_THRESHOLD"])
+    # A threshold of 0 disables speech detection
+    if threshold > 0 and not has_speech(audio, threshold):
+        return "No speech detected, nothing sent"
+    return None
 
 
 def api_error_message(body, status):
@@ -346,8 +404,9 @@ def stop_and_transcribe(config):
     wav_path = None
     try:
         wav_path = stop_recorder()
-        if wav_path is None or not wav_path.exists() or wav_path.stat().st_size < MIN_WAV_BYTES:
-            notify("Nothing recorded")
+        reason = skip_reason(wav_path, config)
+        if reason is not None:
+            notify(reason)
             return
 
         text = transcribe(config, wav_path)
