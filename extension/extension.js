@@ -2,6 +2,7 @@
 // is recording or transcribing. It needs no IPC with the script: it watches
 // the state files in $XDG_RUNTIME_DIR/voxtral-dictate.
 // recorder.pid present = recording, transcribe.lock present = transcribing.
+// Colors and position come from the extension settings (see prefs.js).
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -9,12 +10,45 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+const SETTINGS_SCHEMA = 'org.gnome.shell.extensions.voxtral-dictate';
+// Distance between the bubble and the monitor edges, as a share of its size
+const VERTICAL_MARGIN = 0.08;
+const HORIZONTAL_MARGIN = 0.03;
+
+// Turns 'rgb(r,g,b)' and the opacity setting into a CSS rgba() color. An
+// older rgba() value gets its alpha replaced by the opacity setting
+function buildBackgroundColor({color, opacityPercent}) {
+    const match = color.match(/rgba?\(([^)]*)\)/);
+    const channels = match === null ? [] : match[1].split(',').slice(0, 3);
+    if (channels.length !== 3) {
+        return color;
+    }
+    return `rgba(${channels.join(',')},${opacityPercent / 100})`;
+}
+
+function computeOffset({position, available, margin}) {
+    switch (position) {
+    case 'left':
+    case 'top':
+        return Math.floor(available * margin);
+    case 'right':
+    case 'bottom':
+        return Math.floor(available * (1 - margin));
+    default:
+        return Math.floor(available / 2);
+    }
+}
+
 export default class VoxtralDictateExtension extends Extension {
     enable() {
         this._bubble = null;
         this._dot = null;
         this._label = null;
         this._idleId = 0;
+
+        // Settings changes restyle and move a visible bubble right away
+        this._settings = this.getSettings(SETTINGS_SCHEMA);
+        this._settingsId = this._settings.connect('changed', () => this._sync());
 
         const runtimeDir = GLib.getenv('XDG_RUNTIME_DIR') ?? '/tmp';
         const stateDirPath = `${runtimeDir}/voxtral-dictate`;
@@ -35,6 +69,10 @@ export default class VoxtralDictateExtension extends Extension {
             this._monitor = null;
         }
         this._stateDir = null;
+        if (this._settings !== null) {
+            this._settings.disconnect(this._settingsId);
+            this._settings = null;
+        }
         this._hideBubble();
     }
 
@@ -48,6 +86,13 @@ export default class VoxtralDictateExtension extends Extension {
         const isTranscribing = this._stateDir.get_child('transcribe.lock').query_exists(null);
         if (isTranscribing) {
             this._showBubble('transcribing', 'Transcribing');
+            return;
+        }
+
+        // Shown by the preferences window to try colors and position
+        const isPreviewing = this._settings.get_boolean('show-preview');
+        if (isPreviewing) {
+            this._showBubble('recording', 'Preview');
             return;
         }
 
@@ -67,6 +112,13 @@ export default class VoxtralDictateExtension extends Extension {
 
         this._label.text = text;
         this._dot.style_class = `voxtral-dot-${state}`;
+        // Inline style overrides the stylesheet. The dot keeps its own color
+        const textColor = this._settings.get_string('text-color');
+        const backgroundColor = buildBackgroundColor({
+            color: this._settings.get_string('background-color'),
+            opacityPercent: this._settings.get_int('background-opacity'),
+        });
+        this._bubble.set_style(`color: ${textColor}; background-color: ${backgroundColor};`);
         this._positionBubble();
     }
 
@@ -81,8 +133,18 @@ export default class VoxtralDictateExtension extends Extension {
                 return GLib.SOURCE_REMOVE;
             }
             const monitor = Main.layoutManager.primaryMonitor;
-            const x = monitor.x + Math.floor((monitor.width - this._bubble.width) / 2);
-            const y = monitor.y + Math.floor(monitor.height * 0.08);
+            // The offsets are computed on the space left once the bubble is
+            // placed, so it never goes past the monitor edges
+            const x = monitor.x + computeOffset({
+                position: this._settings.get_string('horizontal-position'),
+                available: monitor.width - this._bubble.width,
+                margin: HORIZONTAL_MARGIN,
+            });
+            const y = monitor.y + computeOffset({
+                position: this._settings.get_string('vertical-position'),
+                available: monitor.height - this._bubble.height,
+                margin: VERTICAL_MARGIN,
+            });
             this._bubble.set_position(x, y);
             return GLib.SOURCE_REMOVE;
         });

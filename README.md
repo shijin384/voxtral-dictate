@@ -60,6 +60,17 @@ Recordings shorter than half a second (accidental presses) or without speech are
 
 If something goes wrong (no key, network error, mic busy...), a desktop notification explains it. The transcript always ends up in your clipboard, so worst case you can paste it manually.
 
+## Settings window
+
+```bash
+gnome-extensions prefs voxtral-dictate@iles
+```
+
+Or open the "Extensions" app and click the settings button of Voxtral Dictate Indicator. From there you can:
+
+- Replace the Mistral API key. It is written to the GNOME keyring and never displayed
+- Change the bubble text color, background color and position. Turn on "Preview" to see the bubble while you tweak it, changes apply right away
+
 ## Configuration
 
 `~/.config/voxtral-dictate/config`:

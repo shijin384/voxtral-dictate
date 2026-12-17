@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.voxtral-dictate" path="/org/gnome/shell/extensions/voxtral-dictate/">
+    <key name="text-color" type="s">
+      <default>'rgb(255,255,255)'</default>
+      <summary>Bubble text color</summary>
+      <description>Any CSS color understood by GNOME Shell, ex: rgb(255,255,255)</description>
+    </key>
+    <key name="background-color" type="s">
+      <default>'rgb(30,30,30)'</default>
+      <summary>Bubble background color</summary>
+      <description>An rgb() color, its transparency comes from background-opacity</description>
+    </key>
+    <key name="background-opacity" type="i">
+      <range min="0" max="100"/>
+      <default>90</default>
+      <summary>Bubble background opacity, in percent</summary>
+      <description>0 is fully transparent, 100 is fully opaque. The text stays opaque</description>
+    </key>
+    <key name="vertical-position" type="s">
+      <choices>
+        <choice value="top"/>
+        <choice value="center"/>
+        <choice value="bottom"/>
+      </choices>
+      <default>'top'</default>
+      <summary>Bubble vertical position on the primary monitor</summary>
+    </key>
+    <key name="horizontal-position" type="s">
+      <choices>
+        <choice value="left"/>
+        <choice value="center"/>
+        <choice value="right"/>
+      </choices>
+      <default>'center'</default>
+      <summary>Bubble horizontal position on the primary monitor</summary>
+    </key>
+    <key name="show-preview" type="b">
+      <default>false</default>
+      <summary>Show the bubble while the preferences window is open</summary>
+      <description>Set by the preferences window, reset when it closes</description>
+    </key>
+  </schema>
+</schemalist>

@@ -2,5 +2,6 @@
   "uuid": "voxtral-dictate@iles",
   "name": "Voxtral Dictate Indicator",
   "description": "Shows an overlay bubble while voxtral-dictate is recording or transcribing",
+  "settings-schema": "org.gnome.shell.extensions.voxtral-dictate",
   "shell-version": ["45", "46", "47", "48", "49", "50"]
 }
