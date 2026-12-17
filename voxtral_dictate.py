@@ -524,37 +524,61 @@ def press_key_sequence(sequence):
     return result.returncode == 0
 
 
-def get_text_clipboard(is_primary=False):
-    """Return the buffer contents when it is plain text, else None."""
+TEXT_TYPES = ("UTF8_STRING", "TEXT", "STRING")
+
+
+def pick_clipboard_type(types):
+    """The type to save: None for text, else an image or the first type offered.
+
+    wl-copy serves a single type, so a copied image comes back as PNG when
+    offered, and other content (files, rich data) as its first type.
+    """
+    if any(mime.startswith("text/") or mime in TEXT_TYPES for mime in types):
+        return None
+    images = [mime for mime in types if mime.startswith("image/")]
+    if "image/png" in images:
+        return "image/png"
+    if images:
+        return images[0]
+    return types[0]
+
+
+def get_clipboard(is_primary=False):
+    """Return (type, contents) of the buffer, type None for text, or None if empty."""
     paste = ["wl-paste", "--primary"] if is_primary else ["wl-paste"]
-    types = subprocess.run(
+    listed = subprocess.run(
         [*paste, "--list-types"], capture_output=True, text=True
     )
-    if types.returncode != 0:
+    types = listed.stdout.split()
+    if listed.returncode != 0 or not types:
         return None
 
-    has_text_type = any(
-        mime.startswith("text/") or mime in ("UTF8_STRING", "TEXT", "STRING")
-        for mime in types.stdout.split()
-    )
-    if not has_text_type:
-        return None
-
-    previous = subprocess.run([*paste, "--no-newline"], capture_output=True)
+    mime = pick_clipboard_type(types)
+    # Binary content must come back byte for byte: no type guess, no newline trim
+    command = [*paste, "--no-newline"] if mime is None else [*paste, "--type", mime]
+    previous = subprocess.run(command, capture_output=True)
     if previous.returncode != 0:
         return None
-    return previous.stdout
+    return mime, previous.stdout
 
 
-def restore_clipboard(clipboard_contents, primary_contents):
+def copy_to_buffer(saved, is_primary):
+    mime, contents = saved
+    command = ["wl-copy"]
+    if is_primary:
+        command.append("--primary")
+    if mime is not None:
+        command += ["--type", mime]
+    subprocess.run([*command, "--"], input=contents, check=False)
+
+
+def restore_clipboard(clipboard, primary):
     # Give the focused app time to read the transcript before restoring
     time.sleep(1.0)
-    if clipboard_contents is not None:
-        subprocess.run(["wl-copy", "--"], input=clipboard_contents, check=False)
-    if primary_contents is not None:
-        subprocess.run(
-            ["wl-copy", "--primary", "--"], input=primary_contents, check=False
-        )
+    if clipboard is not None:
+        copy_to_buffer(clipboard, is_primary=False)
+    if primary is not None:
+        copy_to_buffer(primary, is_primary=True)
 
 
 def inject_text(text, config):
@@ -618,8 +642,8 @@ def stop_and_transcribe(config):
             return
 
         should_restore = config["RESTORE_CLIPBOARD"].lower() == "true"
-        previous_clipboard = get_text_clipboard() if should_restore else None
-        previous_primary = get_text_clipboard(is_primary=True) if should_restore else None
+        previous_clipboard = get_clipboard() if should_restore else None
+        previous_primary = get_clipboard(is_primary=True) if should_restore else None
 
         if not inject_text(text, config):
             return
