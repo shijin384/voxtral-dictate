@@ -3,6 +3,8 @@
 
 import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import Secret from 'gi://Secret';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
@@ -19,6 +21,13 @@ const KEYRING_SCHEMA = new Secret.Schema(
 const KEYRING_ATTRIBUTES = {service: 'voxtral-dictate'};
 const KEYRING_LABEL = 'Voxtral API key';
 
+// Servers started by voxtral_dictate.py to keep a local model in memory
+function localSocketPath(engine) {
+    return GLib.build_filenamev([
+        GLib.get_user_runtime_dir(), 'voxtral-dictate', `local-${engine}.sock`,
+    ]);
+}
+
 const BUBBLE_KEYS = [
     'text-color',
     'background-color',
@@ -26,6 +35,13 @@ const BUBBLE_KEYS = [
     'vertical-position',
     'horizontal-position',
 ];
+
+// Same ids as voxtral_dictate.py, every engine but the API runs locally
+const ENGINES = [
+    {id: 'api', label: 'Mistral API (Voxtral)'},
+    {id: 'parakeet', label: 'Parakeet (local, offline)'},
+];
+const LOCAL_ENGINE_IDS = ENGINES.map(engine => engine.id).filter(id => id !== 'api');
 
 const VERTICAL_POSITIONS = [
     {id: 'top', label: 'Top'},
@@ -46,6 +62,7 @@ export default class VoxtralDictatePreferences extends ExtensionPreferences {
         window._settings = settings;
 
         const page = new Adw.PreferencesPage();
+        page.add(createTranscriptionGroup(settings));
         page.add(createApiKeyGroup(window));
         page.add(createBubbleGroup(settings));
         window.add(page);
@@ -55,6 +72,59 @@ export default class VoxtralDictatePreferences extends ExtensionPreferences {
             settings.set_boolean('show-preview', false);
             return false;
         });
+    }
+}
+
+function createTranscriptionGroup(settings) {
+    const group = new Adw.PreferencesGroup({
+        title: 'Transcription',
+        description: 'Parakeet works offline and costs nothing, it needs setup-local-model.sh once',
+    });
+    group.add(createChoiceRow({
+        settings,
+        key: 'transcription-engine',
+        title: 'Engine',
+        choices: ENGINES,
+    }));
+
+    const keepLoadedRow = new Adw.SwitchRow({
+        title: 'Keep the model in memory',
+        subtitle: 'Near instant transcriptions, uses about 1.1 GB of RAM. '
+            + 'Otherwise the model loads at each dictation (about 3 s)',
+    });
+    settings.bind('local-keep-loaded', keepLoadedRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+    group.add(keepLoadedRow);
+
+    const syncLocalOptions = () => {
+        const engine = settings.get_string('transcription-engine');
+        const isLocal = LOCAL_ENGINE_IDS.includes(engine);
+        keepLoadedRow.sensitive = isLocal;
+        // Free the memory right away instead of at the next dictation
+        const shouldKeepLoaded = isLocal && settings.get_boolean('local-keep-loaded');
+        for (const id of LOCAL_ENGINE_IDS) {
+            if (!shouldKeepLoaded || id !== engine) {
+                stopLocalServer(id);
+            }
+        }
+    };
+    syncLocalOptions();
+    settings.connect('changed::transcription-engine', syncLocalOptions);
+    settings.connect('changed::local-keep-loaded', syncLocalOptions);
+    return group;
+}
+
+function stopLocalServer(engine) {
+    const socketPath = localSocketPath(engine);
+    if (!Gio.File.new_for_path(socketPath).query_exists(null)) {
+        return;
+    }
+    try {
+        const client = new Gio.SocketClient();
+        const connection = client.connect(Gio.UnixSocketAddress.new(socketPath), null);
+        connection.get_output_stream().write_all(new TextEncoder().encode('quit\n'), null);
+        connection.close(null);
+    } catch {
+        // Not running anymore, nothing to free
     }
 }
 
@@ -131,7 +201,7 @@ function createBubbleGroup(settings) {
         title: 'Preview',
         subtitle: 'Show the bubble while this window is open',
     });
-    settings.bind('show-preview', previewRow, 'active', 0);
+    settings.bind('show-preview', previewRow, 'active', Gio.SettingsBindFlags.DEFAULT);
     group.add(previewRow);
 
     group.add(createColorRow({settings, key: 'text-color', title: 'Text color'}));

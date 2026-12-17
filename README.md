@@ -60,6 +60,18 @@ Recordings shorter than half a second (accidental presses) or without speech are
 
 If something goes wrong (no key, network error, mic busy...), a desktop notification explains it. The transcript always ends up in your clipboard, so worst case you can paste it manually.
 
+## Local transcription (optional)
+
+Instead of the Mistral API, the transcription can run on your computer with [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (NVIDIA, multilingual) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). It works offline, costs nothing and has no rate limit, at the price of slightly lower accuracy. It runs on the CPU, no GPU needed.
+
+```bash
+./setup-local-model.sh
+```
+
+It creates a Python environment and downloads the model (about 500 MB) in `~/.local/share/voxtral-dictate`. Then pick "Local" as the engine in the settings window.
+
+By default each transcription loads the model first, so expect about 3 seconds for a short sentence. Turn on "Keep the model in memory" in the settings window for near instant transcriptions (about 0.3 seconds), at the cost of about 1.1 GB of RAM. The model server then starts on your first dictation and loads while you speak. Turning the option off frees the memory right away.
+
 ## Settings window
 
 ```bash
@@ -68,6 +80,7 @@ gnome-extensions prefs voxtral-dictate@iles
 
 Or open the "Extensions" app and click the settings button of Voxtral Dictate Indicator. From there you can:
 
+- Choose the transcription engine: the Mistral API or the local model, and whether the local model stays in memory
 - Replace the Mistral API key. It is written to the GNOME keyring and never displayed
 - Change the bubble text color, background color and position. Turn on "Preview" to see the bubble while you tweak it, changes apply right away
 

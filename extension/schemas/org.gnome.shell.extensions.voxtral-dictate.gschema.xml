@@ -1,6 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
   <schema id="org.gnome.shell.extensions.voxtral-dictate" path="/org/gnome/shell/extensions/voxtral-dictate/">
+    <key name="transcription-engine" type="s">
+      <choices>
+        <choice value="api"/>
+        <choice value="parakeet"/>
+      </choices>
+      <default>'api'</default>
+      <summary>Transcription engine</summary>
+      <description>api: Voxtral through the Mistral API. parakeet: runs on this computer, see setup-local-model.sh</description>
+    </key>
+    <key name="local-keep-loaded" type="b">
+      <default>false</default>
+      <summary>Keep the local model in memory</summary>
+      <description>Near instant local transcriptions for some RAM (about 1.1 GB for Parakeet). Otherwise the model loads at each dictation</description>
+    </key>
     <key name="text-color" type="s">
       <default>'rgb(255,255,255)'</default>
       <summary>Bubble text color</summary>

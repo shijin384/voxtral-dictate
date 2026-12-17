@@ -11,6 +11,7 @@ import json
 import math
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -25,6 +26,30 @@ RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / APP_NAME
 PID_FILE = RUNTIME_DIR / "recorder.pid"
 LOCK_FILE = RUNTIME_DIR / "transcribe.lock"
 YDOTOOL_SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / ".ydotool_socket"
+
+# Settings shared with the GNOME Shell extension (see extension/prefs.js)
+SETTINGS_SCHEMA = "org.gnome.shell.extensions.voxtral-dictate"
+SETTINGS_SCHEMA_DIR = (
+    Path.home() / ".local" / "share" / "gnome-shell" / "extensions"
+    / "voxtral-dictate@iles" / "schemas"
+)
+# Transcription engines, picked in the settings window. "api" is Voxtral
+# through the Mistral API, the others run on this computer through
+# local_transcriber.py. To add a local engine, register its loader there,
+# then list it here (with the path proving it is installed) and in prefs.js
+DEFAULT_ENGINE = "api"
+LOCAL_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / APP_NAME
+LOCAL_PYTHON = LOCAL_DIR / "venv" / "bin" / "python"
+LOCAL_MODELS_DIR = LOCAL_DIR / "models"
+LOCAL_ENGINES = {
+    "parakeet": LOCAL_MODELS_DIR / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+}
+LOCAL_TRANSCRIBER = Path(__file__).resolve().parent / "local_transcriber.py"
+# Stays under LOCK_STALE_SECONDS so a slow run never loses its lock
+LOCAL_TIMEOUT_SECONDS = 170
+# Servers keeping a local model in memory, when enabled in the settings
+LOCAL_SERVER_LOG = RUNTIME_DIR / "local-server.log"
+LOCAL_SERVER_START_SECONDS = 10
 
 WAV_HEADER_BYTES = 44
 # 16 kHz mono s16le audio
@@ -235,6 +260,150 @@ def skip_reason(wav_path, config):
     return None
 
 
+def read_setting(key):
+    """Return a setting of the settings window as a string, or None."""
+    result = subprocess.run(
+        ["gsettings", "--schemadir", str(SETTINGS_SCHEMA_DIR), "get", SETTINGS_SCHEMA, key],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        # Extension not installed or older schema
+        return None
+    return result.stdout.strip().strip("'")
+
+
+def read_engine():
+    """Return the transcription engine chosen in the settings window."""
+    engine = read_setting("transcription-engine")
+    # Keep the historical behavior when the setting is missing
+    return engine if engine in LOCAL_ENGINES or engine == "api" else DEFAULT_ENGINE
+
+
+def local_socket(engine):
+    return RUNTIME_DIR / f"local-{engine}.sock"
+
+
+def ask_local_server(request, timeout):
+    """Send one request line to a local server and return its JSON reply."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(timeout)
+        client.connect(str(request["socket"]))
+        client.sendall(request["message"].encode() + b"\n")
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    return json.loads(data) if data else {}
+
+
+def is_local_server_running(engine):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.5)
+        try:
+            # An empty line is a liveness probe, the server answers nothing
+            probe.connect(str(local_socket(engine)))
+            probe.sendall(b"\n")
+        except OSError:
+            return False
+    return True
+
+
+def start_local_server(engine):
+    """Start the server keeping the model in memory, unless it already runs."""
+    if not LOCAL_ENGINES[engine].exists() or is_local_server_running(engine):
+        return
+    with open(LOCAL_SERVER_LOG, "ab") as log_file:
+        subprocess.Popen(
+            [
+                str(LOCAL_PYTHON), str(LOCAL_TRANSCRIBER), "--serve",
+                engine, str(LOCAL_MODELS_DIR), str(local_socket(engine)),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=log_file,
+            start_new_session=True,
+        )
+
+
+def stop_local_servers(kept_engine=None):
+    """Free the memory of every local server but the kept one."""
+    for engine in LOCAL_ENGINES:
+        if engine == kept_engine or not local_socket(engine).exists():
+            continue
+        try:
+            ask_local_server({"socket": local_socket(engine), "message": "quit"}, timeout=2)
+        except (OSError, ValueError):
+            pass
+
+
+def wait_for_local_server(engine):
+    # The socket appears right after the server starts, before the model loads
+    deadline = time.time() + LOCAL_SERVER_START_SECONDS
+    while time.time() < deadline:
+        if local_socket(engine).exists():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def transcribe_with_local_server(config, wav_path):
+    """Return the transcript from the in-memory model, or None to fall back."""
+    engine = config["ENGINE"]
+    start_local_server(engine)
+    if not wait_for_local_server(engine):
+        return None
+    message = json.dumps({"wav": str(wav_path), "language": config["LANGUAGE"]})
+    request = {"socket": local_socket(engine), "message": message}
+    try:
+        reply = ask_local_server(request, timeout=LOCAL_TIMEOUT_SECONDS)
+    except (OSError, ValueError):
+        return None
+    if "error" in reply:
+        raise TranscriptionError(f"Local transcription failed: {reply['error']}")
+    return reply.get("text", "").strip()
+
+
+def transcribe_locally(config, wav_path):
+    engine = config["ENGINE"]
+    if not LOCAL_PYTHON.exists() or not LOCAL_ENGINES[engine].exists():
+        raise TranscriptionError(
+            f"Local model {engine} not installed, run: setup-local-model.sh {engine}"
+        )
+
+    if config["KEEP_LOCAL_LOADED"]:
+        text = transcribe_with_local_server(config, wav_path)
+        if text is not None:
+            return text
+        # Server unreachable: a one-shot run still gets the dictation through
+
+    try:
+        result = subprocess.run(
+            [
+                str(LOCAL_PYTHON), str(LOCAL_TRANSCRIBER),
+                engine, str(LOCAL_MODELS_DIR), str(wav_path), config["LANGUAGE"],
+            ],
+            capture_output=True,
+            text=True,
+            timeout=LOCAL_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise TranscriptionError("Local transcription took too long")
+    if result.returncode != 0:
+        raise TranscriptionError(
+            f"Local transcription failed: {result.stderr.strip()[-200:]}"
+        )
+    return result.stdout.strip()
+
+
+def transcribe_with_engine(config, wav_path):
+    if config["ENGINE"] in LOCAL_ENGINES:
+        return transcribe_locally(config, wav_path)
+    return transcribe(config, wav_path)
+
+
 def api_error_message(body, status):
     try:
         payload = json.loads(body)
@@ -409,7 +578,7 @@ def stop_and_transcribe(config):
             notify(reason)
             return
 
-        text = transcribe(config, wav_path)
+        text = transcribe_with_engine(config, wav_path)
         if not text:
             notify("No speech detected")
             return
@@ -435,13 +604,24 @@ def stop_and_transcribe(config):
 def main():
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     config = load_config()
-    config["MISTRAL_API_KEY"] = get_api_key(config)
+    config["ENGINE"] = read_engine()
+    is_local = config["ENGINE"] in LOCAL_ENGINES
+    config["KEEP_LOCAL_LOADED"] = is_local and read_setting("local-keep-loaded") == "true"
+    config["MISTRAL_API_KEY"] = "" if is_local else get_api_key(config)
+
+    if config["KEEP_LOCAL_LOADED"]:
+        stop_local_servers(kept_engine=config["ENGINE"])
+        # Started on the first press, the model loads while you speak
+        start_local_server(config["ENGINE"])
+    else:
+        stop_local_servers()
 
     if PID_FILE.exists():
         stop_and_transcribe(config)
         return
 
-    if not config["MISTRAL_API_KEY"]:
+    # The local engine needs no key
+    if config["ENGINE"] == "api" and not config["MISTRAL_API_KEY"]:
         notify(
             "Missing API key, store it with: secret-tool store "
             f"--label 'Voxtral API key' service {APP_NAME}",
