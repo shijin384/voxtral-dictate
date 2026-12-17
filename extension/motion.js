@@ -15,10 +15,14 @@ const WAV_HEADER_BYTES = 44;
 // 50 ms of audio
 const LEVEL_WINDOW_BYTES = 1600;
 const LEVEL_INTERVAL_US = 50000;
-// Levels in dB of the RMS sample value: room noise sits around 40,
-// normal speech between 60 and 75
-const QUIET_DB = 44;
-const LOUD_DB = 72;
+// Levels in dB of the RMS sample value. Microphones differ a lot (one
+// measured 52 to 64 dB of room noise, 74 to 85 dB of speech), so the voice
+// is measured above a noise floor that follows the room: it drops at once
+// to a quieter reading and rises slowly, about 1 dB per second
+const FLOOR_RISE_DB = 0.05;
+// Above the floor: noise stays under the margin, then up to full voice
+const VOICE_MARGIN_DB = 9;
+const VOICE_RANGE_DB = 18;
 // Per frame smoothing: the level rises fast and falls slowly, like a VU meter
 const LEVEL_ATTACK = 0.55;
 const LEVEL_RELEASE = 0.12;
@@ -45,21 +49,20 @@ function readWavTail(file) {
     }
 }
 
-/* Microphone level between 0 and 1, 0 when it cannot be read */
-function readMicLevel(file) {
+/* Microphone level in dB, null when it cannot be read */
+function readMicDecibels(file) {
     try {
         const bytes = readWavTail(file);
         if (bytes === null || bytes.length < 2) {
-            return 0;
+            return null;
         }
         // slice() copies to a fresh buffer, aligned for 16 bit samples
         const samples = new Int16Array(bytes.slice().buffer, 0, Math.floor(bytes.length / 2));
         const sumOfSquares = samples.reduce((total, sample) => total + sample * sample, 0);
         const rms = Math.sqrt(sumOfSquares / samples.length);
-        const decibels = 20 * Math.log10(Math.max(rms, 1));
-        return Math.min(Math.max((decibels - QUIET_DB) / (LOUD_DB - QUIET_DB), 0), 1);
+        return 20 * Math.log10(Math.max(rms, 1));
     } catch {
-        return 0;
+        return null;
     }
 }
 
@@ -79,6 +82,7 @@ export class BubbleMotion {
         this._targetLevel = 0;
         this._level = 0;
         this._lastLevelRead = 0;
+        this._noiseFloor = null;
         this._lightAngle = null;
         this._startTime = GLib.get_monotonic_time();
         this._lastFrame = this._startTime;
@@ -105,6 +109,7 @@ export class BubbleMotion {
         }
         this._wavFile = wavPath === null ? null : Gio.File.new_for_path(wavPath);
         this._targetLevel = 0;
+        this._noiseFloor = null;
     }
 
     destroy() {
@@ -140,8 +145,10 @@ export class BubbleMotion {
         }
         // Recording: a faint aurora at rest that flares with the voice.
         // Transcribing: a calm flow while the rim shimmers
-        const auroraLevel = isRecording ? 0.15 + 0.85 * this._level : 0.3 + 0.1 * breath;
-        this._auroraTime = (this._auroraTime + elapsedSeconds * (0.6 + 2.4 * auroraLevel)) % 1000;
+        const auroraLevel = isRecording ? 0.1 + 0.9 * this._level : 0.3 + 0.1 * breath;
+        // Nearly still in silence, the voice sets the glows in motion
+        const auroraSpeed = isRecording ? 0.15 + 3.2 * this._level : 0.6;
+        this._auroraTime = (this._auroraTime + elapsedSeconds * auroraSpeed) % 1000;
         const rimBoost = isRecording ? 0.6 * this._level : 0.35 * breath;
         this._glassEffect.setDynamics({
             rimBoost,
@@ -156,10 +163,21 @@ export class BubbleMotion {
             this._targetLevel = 0;
         } else if (now - this._lastLevelRead >= LEVEL_INTERVAL_US) {
             this._lastLevelRead = now;
-            this._targetLevel = readMicLevel(this._wavFile);
+            this._targetLevel = this._voiceLevel(readMicDecibels(this._wavFile));
         }
         const smoothing = this._targetLevel > this._level ? LEVEL_ATTACK : LEVEL_RELEASE;
         this._level += (this._targetLevel - this._level) * smoothing;
+    }
+
+    /* Voice level between 0 and 1, measured above the room noise floor */
+    _voiceLevel(decibels) {
+        if (decibels === null) {
+            return 0;
+        }
+        const isQuieter = this._noiseFloor === null || decibels < this._noiseFloor;
+        this._noiseFloor = isQuieter ? decibels : this._noiseFloor + FLOOR_RISE_DB;
+        const aboveNoise = decibels - this._noiseFloor - VOICE_MARGIN_DB;
+        return Math.min(Math.max(aboveNoise / VOICE_RANGE_DB, 0), 1);
     }
 
     /* 0 to 1 and back, a cosine so it eases at both ends */
