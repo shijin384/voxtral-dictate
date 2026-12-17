@@ -11,7 +11,7 @@ SHOULD_RELOGIN=false
 
 echo "==> Installing packages"
 sudo apt-get update
-sudo apt-get install -y ydotool wl-clipboard alsa-utils libnotify-bin curl libsecret-tools
+sudo apt-get install -y ydotool wl-clipboard alsa-utils libnotify-bin libsecret-tools python3-websockets
 # Older Ubuntu releases ship the daemon in a separate package, newer ones bundle it in ydotool
 if apt-cache show ydotoold >/dev/null 2>&1; then
   sudo apt-get install -y ydotoold
@@ -93,7 +93,9 @@ else
 # The API key normally lives in the GNOME keyring (see the README).
 # Setting MISTRAL_API_KEY here works too, as a plaintext fallback
 MISTRAL_API_KEY=
-MODEL=voxtral-mini-latest
+REALTIME_MODEL=voxtral-mini-transcribe-realtime-3
+# Live transcript delay: lower is faster but less accurate (multiple of 80, from 80 to 1200)
+STREAMING_DELAY_MS=480
 # Optional: force a language with an ISO code (ex: fr). Empty = auto-detect
 LANGUAGE=
 MAX_DURATION_SECONDS=300

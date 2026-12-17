@@ -2,7 +2,7 @@
 
 Voice transcript to text everywhere on your Linux, powered by [Voxtral](https://mistral.ai/news/voxtral) (Mistral AI).
 
-Press a shortcut (default `Alt+T`) in any app (terminal, editor, browser...), speak, press it again: your words are transcribed and pasted at the cursor. If text was selected, it gets replaced by the transcript.
+Press a shortcut (default `Alt+T`) in any app (terminal, editor, browser...), speak while your words appear live under an overlay bubble, press it again: the transcript is pasted at the cursor. If text was selected, it gets replaced by the transcript.
 
 Built for **Ubuntu with GNOME on Wayland**.
 
@@ -10,17 +10,19 @@ Built for **Ubuntu with GNOME on Wayland**.
 
 ```
 Alt+T (1st press)  ->  arecord starts capturing the mic
-Alt+T (2nd press)  ->  recording stops
-                       -> audio sent to the Voxtral transcription API
+                       -> audio streamed to the Voxtral realtime API (WebSocket)
+                       -> live transcript shown under the overlay bubble
+Alt+T (2nd press)  ->  recording stops, Voxtral sends the final transcript
                        -> transcript copied to the clipboard
                        -> ydotool simulates a paste keystroke (Shift+Insert)
 ```
 
 - The shortcut is a GNOME custom keybinding (the only reliable global hotkey mechanism on Wayland)
-- A GNOME Shell extension (in `extension/`) shows an overlay bubble while recording (red dot) and transcribing (yellow dot). It watches the state files in the runtime dir, no IPC needed
+- The first press starts a process that lives for the whole recording. The second press sends it `SIGTERM`, which makes it end the audio stream and paste the result
+- A GNOME Shell extension (in `extension/`) shows an overlay bubble while recording (red dot) and finalizing (yellow dot), with the live transcript under it. It watches the state files in the runtime dir, no IPC needed
 - Pasting over a selection replaces it, so selection replacement comes for free
 - Your previous clipboard content is restored after the paste
-- Audio is stored in `$XDG_RUNTIME_DIR` (tmpfs), so it never touches the disk
+- Audio is streamed from memory, it never touches the disk
 
 ## Requirements
 
@@ -39,7 +41,7 @@ Alt+T (2nd press)  ->  recording stops
    ./setup.sh '<Super>d' # or pick another shortcut
    ```
 
-   The script installs the required packages (`ydotool`, plus `ydotoold` on releases that still package it separately, `wl-clipboard`, `alsa-utils`, `libnotify-bin`, `curl`), sets up `/dev/uinput` permissions and the ydotool daemon user service (the packaged `ydotool.service` when it exists, as on Ubuntu 26.04), prompts for your Mistral API key (stored in `~/.config/voxtral-dictate/config`), installs the GNOME Shell indicator extension, and registers the GNOME shortcut. Both ydotool CLIs are supported and detected at runtime: 0.1.x (Ubuntu 24.04, key names) and 1.0+ (Ubuntu 26.04, raw key codes).
+   The script installs the required packages (`ydotool`, plus `ydotoold` on releases that still package it separately, `wl-clipboard`, `alsa-utils`, `libnotify-bin`, `libsecret-tools`, `python3-websockets`), sets up `/dev/uinput` permissions and the ydotool daemon user service (the packaged `ydotool.service` when it exists, as on Ubuntu 26.04), prompts for your Mistral API key (stored in `~/.config/voxtral-dictate/config`), installs the GNOME Shell indicator extension, and registers the GNOME shortcut. Both ydotool CLIs are supported and detected at runtime: 0.1.x (Ubuntu 24.04, key names) and 1.0+ (Ubuntu 26.04, raw key codes).
 
 2. **Log out and back in** once. This is needed for two things: the `input` group membership (without it ydotool cannot paste) and GNOME Shell discovering the new extension.
 
@@ -52,8 +54,8 @@ Alt+T (2nd press)  ->  recording stops
 ## Usage
 
 1. Put your cursor where you want the text (any app: editor, browser, terminal...)
-2. Press `Alt+T`, a bubble with a red dot appears: speak
-3. Press `Alt+T` again: the bubble turns yellow while Voxtral transcribes, then your words are pasted at the cursor
+2. Press `Alt+T`, a bubble with a red dot appears: speak, your words show up under it as you talk
+3. Press `Alt+T` again: the bubble briefly turns yellow while Voxtral finalizes, then your words are pasted at the cursor
 4. If you had text selected, it is replaced by the transcript
 
 If something goes wrong (no key, network error, mic busy...), a desktop notification explains it. The transcript always ends up in your clipboard, so worst case you can paste it manually.
@@ -73,7 +75,8 @@ You can also view or delete it in the "Passwords and Keys" (Seahorse) app, in th
 | Key | Default | Description |
 |-----|---------|-------------|
 | `MISTRAL_API_KEY` | | Plaintext fallback, only used when no key is in the keyring |
-| `MODEL` | `voxtral-mini-latest` | `voxtral-small-latest` for higher accuracy |
+| `REALTIME_MODEL` | `voxtral-mini-transcribe-realtime-3` | Voxtral realtime transcription model |
+| `STREAMING_DELAY_MS` | `480` | Live transcript delay. Lower is faster but less accurate (multiple of 80, from 80 to 1200) |
 | `LANGUAGE` | auto-detect | Force a language with an ISO code (ex: `fr`) |
 | `MAX_DURATION_SECONDS` | `300` | Recording safety cap |
 | `RESTORE_CLIPBOARD` | `true` | Restore the previous clipboard after pasting |
